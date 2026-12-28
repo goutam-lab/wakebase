@@ -1,0 +1,27 @@
+
+> wakebase-local-preview@0.1.0 test
+> node --test tests/*.test.mjs && python3 tests/schema.py
+
+✔ no authorization means zero reads (4.530187ms)
+✔ 200 ok (1.740607ms)
+✔ 200 unexpected (0.91152ms)
+✔ 307 unexpected (0.288921ms)
+✔ 403 denied (0.610631ms)
+✔ 429 rate_limited (1.524284ms)
+✔ 503 upstream (157.234038ms)
+✔ app install lifecycle (417.949575ms)
+✔ src/app install lifecycle (360.133172ms)
+✔ wrong token never calls Supabase (0.918265ms)
+✔ valid token returns no-store and no record (0.826357ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1101.147494
+SQLite checks passed including lease fencing, activity, isolation, index and cascade
+1 authorized fixture projects: 2 SELECTs
+10 authorized fixture projects: 2 SELECTs
+50 authorized fixture projects: 2 SELECTs
