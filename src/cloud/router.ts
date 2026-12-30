@@ -215,10 +215,15 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         now
       )
       const rawSource = request.headers.get('x-wakebase-source')
+      const userAgent = request.headers.get('user-agent') || ''
       const source: ExecutionSource =
-        rawSource === 'manual_cli' || rawSource === 'worker_api' || rawSource === 'demo'
-          ? rawSource
-          : 'vercel_cron'
+        /^vercel-cron\//i.test(userAgent)
+          ? 'vercel_cron'
+          : rawSource === 'demo'
+            ? 'demo'
+            : rawSource === 'manual_cli'
+              ? 'manual_cli'
+              : 'worker_api'
       const t0 = Date.now()
       const decision = await decideHeartbeat(env.DB, project, now)
       await recordSchedulerExecution(env.DB, {

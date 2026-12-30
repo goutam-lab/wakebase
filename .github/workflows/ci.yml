@@ -9,11 +9,14 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ['22', '24']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node-version }}
           cache: 'npm'
       - uses: actions/setup-python@v5
         with:
@@ -23,4 +26,5 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm pack --dry-run
+      - run: npm publish --dry-run --tag beta
       - run: npm audit --audit-level=high

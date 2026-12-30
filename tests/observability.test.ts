@@ -58,7 +58,7 @@ test('observability: scheduler history, source, skip/failure/recovery linking, r
     WAKEBASE_EXECUTION_SOURCE: 'vercel_cron'
   }
 
-  // 1. Skipped run (within interval)
+  // 1. Spoofed X-WakeBase-Source without vercel-cron User-Agent becomes worker_api
   now += 86400
   const skipRes = await handleProbeRoute(
     new Request('https://app.test/api/wakebase', { headers: { authorization: 'Bearer ' + cronEnv.CRON_SECRET } }),
@@ -67,28 +67,32 @@ test('observability: scheduler history, source, skip/failure/recovery linking, r
   )
   assert.equal(skipRes.status, 200)
 
-  // 2. Failed run at 120h
+  // 2. Failed run at 120h with vercel-cron User-Agent -> vercel_cron
   now += 120 * 3600
   const failRes = await handleProbeRoute(
     new Request('https://app.test/api/wakebase', { headers: { authorization: 'Bearer ' + cronEnv.CRON_SECRET } }),
     cronEnv,
     async (u, init) => {
       if (String(u).startsWith('https://api.wakebase.test')) {
-        return handleApiRequest(new Request(String(u), init), env)
+        const headers = new Headers(init?.headers)
+        headers.set('user-agent', 'vercel-cron/1.0')
+        return handleApiRequest(new Request(String(u), { ...init, headers }), env)
       }
       return Response.json([], { status: 403 })
     }
   )
   assert.equal(failRes.status, 503)
 
-  // 3. Recovery run at +120h
+  // 3. Recovery run at +120h with vercel-cron User-Agent -> vercel_cron
   now += 120 * 3600 + 5
   const recRes = await handleProbeRoute(
     new Request('https://app.test/api/wakebase', { headers: { authorization: 'Bearer ' + cronEnv.CRON_SECRET } }),
     cronEnv,
     async (u, init) => {
       if (String(u).startsWith('https://api.wakebase.test')) {
-        return handleApiRequest(new Request(String(u), init), env)
+        const headers = new Headers(init?.headers)
+        headers.set('user-agent', 'vercel-cron/1.0')
+        return handleApiRequest(new Request(String(u), { ...init, headers }), env)
       }
       return Response.json([{ id: 1 }])
     }
@@ -115,6 +119,17 @@ test('observability: scheduler history, source, skip/failure/recovery linking, r
   assert.equal(execPage.items[1]?.decision, 'failed')
   assert.equal(execPage.items[1]?.failure_reason, 'denied')
   assert.equal(execPage.items[0]?.recovery_of_id, execPage.items[1]?.id)
+
+  const page2 = (await (
+    await call(
+      'GET',
+      `/v1/projects/${project_id}/executions?limit=2&cursor=${execPage.next_cursor}`,
+      undefined,
+      freshOwner
+    )
+  ).json()) as { items: Array<{ source: string; decision: string }> }
+  assert.equal(page2.items[0]?.decision, 'skipped')
+  assert.equal(page2.items[0]?.source, 'worker_api')
 
   // Verify recoveries endpoint
   const recPage = (await (

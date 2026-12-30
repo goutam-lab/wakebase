@@ -3,6 +3,25 @@
   "version": "0.1.0-beta.1",
   "description": "Activity-aware database heartbeat and cron diagnostics for Next.js, Vercel, and Supabase.",
   "license": "MIT",
+  "author": "Goutam Kumar",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goutam-lab/wakebase.git"
+  },
+  "homepage": "https://github.com/goutam-lab/wakebase#readme",
+  "bugs": {
+    "url": "https://github.com/goutam-lab/wakebase/issues"
+  },
+  "keywords": [
+    "supabase",
+    "vercel",
+    "cron",
+    "nextjs",
+    "heartbeat",
+    "cloudflare-workers",
+    "d1",
+    "monitoring"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.18.0"
@@ -26,7 +45,8 @@
     "src/shared/types.ts",
     "db/sentinel.sql",
     "README.md",
-    "ONBOARDING.md"
+    "ONBOARDING.md",
+    "LICENSE"
   ],
   "scripts": {
     "typecheck": "tsc --noEmit",
