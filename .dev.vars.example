@@ -1,0 +1,2 @@
+SIGNING_SECRET=local-dev-signing-secret-at-least-32-bytes-long
+MASTER_KEY_HEX=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef

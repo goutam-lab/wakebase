@@ -1,5 +1,12 @@
 import type { D1Database } from './db.ts'
-import type { Clock, HealthStatus, ProbeResult, ProjectRow } from '../shared/types.ts'
+import type {
+  Clock,
+  ExecutionDecision,
+  ExecutionSource,
+  HealthStatus,
+  ProbeResult,
+  ProjectRow
+} from '../shared/types.ts'
 import { randomHex } from '../shared/crypto.ts'
 import {
   readBoundedJson,
@@ -29,9 +36,14 @@ import {
   recordActivity
 } from './heartbeat.ts'
 import {
+  completeSchedulerExecution,
   getOwnerDashboardStats,
+  listFailureAndRecoveryHistory,
+  listMaintenanceExecutions,
   listMonitoringChecks,
+  listSchedulerExecutions,
   recordMonitoringCheck,
+  recordSchedulerExecution,
   renderHealthBadgeSvg
 } from './monitoring.ts'
 import {
@@ -202,7 +214,22 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         request.headers.get('authorization'),
         now
       )
+      const rawSource = request.headers.get('x-wakebase-source')
+      const source: ExecutionSource =
+        rawSource === 'manual_cli' || rawSource === 'worker_api' || rawSource === 'demo'
+          ? rawSource
+          : 'vercel_cron'
+      const t0 = Date.now()
       const decision = await decideHeartbeat(env.DB, project, now)
+      await recordSchedulerExecution(env.DB, {
+        projectId: project.id,
+        executedAt: now,
+        source,
+        decision: decision.status === 'skip' ? 'skipped' : decision.status,
+        skipReason: decision.status === 'pending' ? null : decision.reason,
+        durationMs: Math.max(0, Date.now() - t0),
+        leaseId: decision.status === 'pending' ? decision.lease_id : null
+      })
       return jsonReply(decision, 200, requestId)
     }
 
@@ -247,6 +274,13 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         )
       }
       const health: HealthStatus = body.result === 'ok' ? 'verified' : 'failed'
+      await completeSchedulerExecution(
+        env.DB,
+        project.id,
+        body.lease_id,
+        body.result,
+        body.duration_ms
+      )
       await recordMonitoringCheck(
         env.DB,
         project.id,
@@ -374,6 +408,17 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
       return jsonReply({ deleted_runs: deleted }, 200, requestId)
     }
 
+    if (method === 'GET' && path === '/v1/maintenance') {
+      const limit = Number(url.searchParams.get('limit') ?? '20')
+      const cursorRaw = url.searchParams.get('cursor')
+      const page = await listMaintenanceExecutions(
+        env.DB,
+        limit,
+        cursorRaw ? Number(cursorRaw) : undefined
+      )
+      return jsonReply(page, 200, requestId)
+    }
+
     const projMatch = path.match(/^\/v1\/projects\/([a-z0-9_]+)(?:\/(.+))?$/)
     if (projMatch) {
       const projectId = projMatch[1]!
@@ -397,6 +442,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           enabled?: unknown
           name?: unknown
           demo_mode?: unknown
+          log_retention_days?: unknown
           retry_max_attempts?: unknown
           timeout_ms?: unknown
         }>(request, 1024, [
@@ -404,6 +450,7 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           'enabled',
           'name',
           'demo_mode',
+          'log_retention_days',
           'retry_max_attempts',
           'timeout_ms'
         ])
@@ -429,6 +476,21 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
         if (body.demo_mode !== undefined && typeof body.demo_mode === 'boolean') {
           await env.DB.prepare('UPDATE project_configs SET demo_mode = ?, updated_at = ? WHERE project_id = ?')
             .bind(body.demo_mode ? 1 : 0, now, projectId)
+            .run()
+        }
+        if (body.log_retention_days !== undefined) {
+          if (
+            typeof body.log_retention_days !== 'number' ||
+            !Number.isInteger(body.log_retention_days) ||
+            body.log_retention_days < 7 ||
+            body.log_retention_days > 90
+          ) {
+            throw new ValidationError('log_retention_days must be 7..90', 'invalid_retention', 400)
+          }
+          await env.DB.prepare(
+            'UPDATE project_configs SET log_retention_days = ?, updated_at = ? WHERE project_id = ?'
+          )
+            .bind(body.log_retention_days, now, projectId)
             .run()
         }
         await recordAudit(env.DB, projectId, session.user_id, 'project.settings.update', 'ok', {}, now)
@@ -471,6 +533,36 @@ export async function handleApiRequest(request: Request, env: WorkerEnv): Promis
           limit,
           cursorRaw ? Number(cursorRaw) : undefined,
           statusParam ?? undefined
+        )
+        return jsonReply(page, 200, requestId)
+      }
+
+      if (method === 'GET' && sub === 'executions') {
+        const limit = Number(url.searchParams.get('limit') ?? '20')
+        const cursorRaw = url.searchParams.get('cursor')
+        const decisionParam = url.searchParams.get('decision') as ExecutionDecision | null
+        const sourceParam = url.searchParams.get('source') as ExecutionSource | null
+        const page = await listSchedulerExecutions(
+          env.DB,
+          projectId,
+          limit,
+          cursorRaw ? Number(cursorRaw) : undefined,
+          {
+            ...(decisionParam ? { decision: decisionParam } : {}),
+            ...(sourceParam ? { source: sourceParam } : {})
+          }
+        )
+        return jsonReply(page, 200, requestId)
+      }
+
+      if (method === 'GET' && sub === 'recoveries') {
+        const limit = Number(url.searchParams.get('limit') ?? '20')
+        const cursorRaw = url.searchParams.get('cursor')
+        const page = await listFailureAndRecoveryHistory(
+          env.DB,
+          projectId,
+          limit,
+          cursorRaw ? Number(cursorRaw) : undefined
         )
         return jsonReply(page, 200, requestId)
       }

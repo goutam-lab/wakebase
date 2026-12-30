@@ -84,4 +84,30 @@ export interface PaginatedResponse<T> {
   next_cursor: string | null
 }
 
+export type ExecutionSource = 'vercel_cron' | 'manual_cli' | 'worker_api' | 'demo'
+
+export type ExecutionDecision = 'pending' | 'skipped' | 'duplicate' | 'ok' | 'failed' | 'unknown'
+
+export interface SchedulerExecutionRecord {
+  id: string
+  project_id: string
+  executed_at: number
+  source: ExecutionSource
+  decision: ExecutionDecision
+  skip_reason: string | null
+  failure_reason: string | null
+  recovery_of_id: string | null
+  duration_ms: number | null
+}
+
+export interface MaintenanceExecutionRecord {
+  id: string
+  executed_at: number
+  deleted_runs: number
+  deleted_scheduler_logs: number
+  missed_alerts: number
+  duration_ms: number
+  status: 'ok' | 'error'
+}
+
 export type Clock = () => number

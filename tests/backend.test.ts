@@ -102,7 +102,7 @@ async function registerAndPair(
 test('migrations apply idempotently', async () => {
   const db = new SqliteD1Adapter(':memory:')
   const first = await applyMigrations(db)
-  assert.deepEqual(first, ['0001_initial', '0002_full_backend'])
+  assert.deepEqual(first, ['0001_initial', '0002_full_backend', '0003_observability'])
   const second = await applyMigrations(db)
   assert.deepEqual(second, [])
   db.close()

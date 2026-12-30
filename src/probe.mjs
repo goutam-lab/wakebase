@@ -64,7 +64,10 @@ export async function handle(request, env, send = fetch) {
     try {
       const dr = await send(cloudUrl + '/v1/decision', {
         method: 'POST',
-        headers: { authorization: 'Bearer ' + projectToken },
+        headers: {
+          authorization: 'Bearer ' + projectToken,
+          'x-wakebase-source': env.WAKEBASE_EXECUTION_SOURCE || 'vercel_cron'
+        },
         redirect: 'manual',
         cache: 'no-store',
         signal: AbortSignal.timeout(2500)

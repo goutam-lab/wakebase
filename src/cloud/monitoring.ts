@@ -1,5 +1,13 @@
 import type { D1Database } from './db.ts'
-import type { HealthStatus, PaginatedResponse, RunResult } from '../shared/types.ts'
+import type {
+  ExecutionDecision,
+  ExecutionSource,
+  HealthStatus,
+  MaintenanceExecutionRecord,
+  PaginatedResponse,
+  RunResult,
+  SchedulerExecutionRecord
+} from '../shared/types.ts'
 import { randomHex } from '../shared/crypto.ts'
 import { computeHealthStatus } from './heartbeat.ts'
 
@@ -200,4 +208,226 @@ export function renderHealthBadgeSvg(label: string, status: HealthStatus): strin
     <text x="${lw + rw / 2}" y="14">${text}</text>
   </g>
 </svg>`
+}
+
+export async function recordSchedulerExecution(
+  db: D1Database,
+  input: {
+    projectId: string
+    executedAt: number
+    source: ExecutionSource
+    decision: ExecutionDecision
+    skipReason?: string | null
+    failureReason?: string | null
+    durationMs?: number | null
+    leaseId?: string | null
+  }
+): Promise<string> {
+  const id = 'exe_' + randomHex(12)
+  await db
+    .prepare(
+      `INSERT INTO scheduler_executions
+       (id, project_id, executed_at, source, decision, skip_reason, failure_reason, duration_ms, lease_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      input.projectId,
+      input.executedAt,
+      input.source,
+      input.decision,
+      input.skipReason ?? null,
+      input.failureReason ?? null,
+      input.durationMs ?? null,
+      input.leaseId ?? null
+    )
+    .run()
+  return id
+}
+
+export async function completeSchedulerExecution(
+  db: D1Database,
+  projectId: string,
+  leaseId: string,
+  outcome: string,
+  durationMs: number
+): Promise<void> {
+  const isOk = outcome === 'ok'
+  let recoveryOfId: string | null = null
+  if (isOk) {
+    const prev = await db
+      .prepare(
+        `SELECT id, decision FROM scheduler_executions
+         WHERE project_id = ? AND decision IN ('ok', 'failed')
+         ORDER BY executed_at DESC LIMIT 1`
+      )
+      .bind(projectId)
+      .first<{ id: string; decision: string }>()
+    if (prev?.decision === 'failed') {
+      recoveryOfId = prev.id
+    }
+  }
+  await db
+    .prepare(
+      `UPDATE scheduler_executions
+       SET decision = ?, failure_reason = ?, recovery_of_id = ?, duration_ms = ?
+       WHERE project_id = ? AND lease_id = ?`
+    )
+    .bind(
+      isOk ? 'ok' : 'failed',
+      isOk ? null : outcome.slice(0, 64),
+      recoveryOfId,
+      Math.max(0, Math.round(durationMs)),
+      projectId,
+      leaseId
+    )
+    .run()
+}
+
+export async function listSchedulerExecutions(
+  db: D1Database,
+  projectId: string,
+  limit = 20,
+  cursorExecutedAt?: number,
+  filters?: { decision?: ExecutionDecision; source?: ExecutionSource }
+): Promise<PaginatedResponse<SchedulerExecutionRecord>> {
+  const boundedLimit = Math.min(100, Math.max(1, limit))
+  const fetchLimit = boundedLimit + 1
+  const clauses = ['project_id = ?']
+  const params: unknown[] = [projectId]
+  if (cursorExecutedAt !== undefined) {
+    clauses.push('executed_at < ?')
+    params.push(cursorExecutedAt)
+  }
+  if (filters?.decision) {
+    clauses.push('decision = ?')
+    params.push(filters.decision)
+  }
+  if (filters?.source) {
+    clauses.push('source = ?')
+    params.push(filters.source)
+  }
+  params.push(fetchLimit)
+
+  const res = await db
+    .prepare(
+      `SELECT id, project_id, executed_at, source, decision, skip_reason, failure_reason, recovery_of_id, duration_ms
+       FROM scheduler_executions
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY executed_at DESC
+       LIMIT ?`
+    )
+    .bind(...params)
+    .all<SchedulerExecutionRecord>()
+
+  const hasMore = res.results.length > boundedLimit
+  const items = hasMore ? res.results.slice(0, boundedLimit) : res.results
+  const nextCursor = hasMore ? String(items[items.length - 1]?.executed_at ?? '') : null
+  return { items, next_cursor: nextCursor }
+}
+
+export async function listFailureAndRecoveryHistory(
+  db: D1Database,
+  projectId: string,
+  limit = 20,
+  cursorExecutedAt?: number
+): Promise<PaginatedResponse<SchedulerExecutionRecord>> {
+  const boundedLimit = Math.min(100, Math.max(1, limit))
+  const fetchLimit = boundedLimit + 1
+  const clauses = ["project_id = ? AND (decision = 'failed' OR recovery_of_id IS NOT NULL)"]
+  const params: unknown[] = [projectId]
+  if (cursorExecutedAt !== undefined) {
+    clauses.push('executed_at < ?')
+    params.push(cursorExecutedAt)
+  }
+  params.push(fetchLimit)
+
+  const res = await db
+    .prepare(
+      `SELECT id, project_id, executed_at, source, decision, skip_reason, failure_reason, recovery_of_id, duration_ms
+       FROM scheduler_executions
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY executed_at DESC
+       LIMIT ?`
+    )
+    .bind(...params)
+    .all<SchedulerExecutionRecord>()
+
+  const hasMore = res.results.length > boundedLimit
+  const items = hasMore ? res.results.slice(0, boundedLimit) : res.results
+  const nextCursor = hasMore ? String(items[items.length - 1]?.executed_at ?? '') : null
+  return { items, next_cursor: nextCursor }
+}
+
+export async function cleanupSchedulerExecutions(
+  db: D1Database,
+  now: number,
+  batchLimit = 200
+): Promise<number> {
+  const res = await db
+    .prepare(
+      `DELETE FROM scheduler_executions
+       WHERE rowid IN (
+         SELECT se.rowid
+         FROM scheduler_executions se
+         LEFT JOIN project_configs pc ON pc.project_id = se.project_id
+         WHERE se.executed_at < (? - (COALESCE(pc.log_retention_days, 30) * 86400))
+         LIMIT ?
+       )`
+    )
+    .bind(now, batchLimit)
+    .run()
+  return res.meta.changes
+}
+
+export async function recordMaintenanceExecution(
+  db: D1Database,
+  input: Omit<MaintenanceExecutionRecord, 'id'>
+): Promise<string> {
+  const id = 'mnt_' + randomHex(12)
+  await db
+    .prepare(
+      `INSERT INTO maintenance_executions
+       (id, executed_at, deleted_runs, deleted_scheduler_logs, missed_alerts, duration_ms, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      id,
+      input.executed_at,
+      input.deleted_runs,
+      input.deleted_scheduler_logs,
+      input.missed_alerts,
+      input.duration_ms,
+      input.status
+    )
+    .run()
+  return id
+}
+
+export async function listMaintenanceExecutions(
+  db: D1Database,
+  limit = 20,
+  cursorExecutedAt?: number
+): Promise<PaginatedResponse<MaintenanceExecutionRecord>> {
+  const boundedLimit = Math.min(100, Math.max(1, limit))
+  const fetchLimit = boundedLimit + 1
+  const clauses = cursorExecutedAt !== undefined ? ['executed_at < ?'] : []
+  const params: unknown[] = cursorExecutedAt !== undefined ? [cursorExecutedAt, fetchLimit] : [fetchLimit]
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+
+  const res = await db
+    .prepare(
+      `SELECT id, executed_at, deleted_runs, deleted_scheduler_logs, missed_alerts, duration_ms, status
+       FROM maintenance_executions
+       ${where}
+       ORDER BY executed_at DESC
+       LIMIT ?`
+    )
+    .bind(...params)
+    .all<MaintenanceExecutionRecord>()
+
+  const hasMore = res.results.length > boundedLimit
+  const items = hasMore ? res.results.slice(0, boundedLimit) : res.results
+  const nextCursor = hasMore ? String(items[items.length - 1]?.executed_at ?? '') : null
+  return { items, next_cursor: nextCursor }
 }

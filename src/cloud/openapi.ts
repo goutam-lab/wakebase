@@ -30,6 +30,9 @@ export function buildOpenApiSpec(serverUrl = 'https://api.wakebase.dev'): Record
       '/v1/projects/{id}/tokens': { post: { summary: 'Rotate or issue project runtime token', security: [{ OwnerBearer: [] }], responses: { '201': { description: 'Token issued' } } } },
       '/v1/projects/{id}/tokens/{tokenId}': { delete: { summary: 'Revoke a project runtime token', security: [{ OwnerBearer: [] }], responses: { '204': { description: 'Revoked' } } } },
       '/v1/projects/{id}/monitoring': { get: { summary: 'List paginated monitoring checks', security: [{ OwnerBearer: [] }], responses: { '200': { description: 'Monitoring history' } } } },
+      '/v1/projects/{id}/executions': { get: { summary: 'List paginated scheduler execution history', security: [{ OwnerBearer: [] }], responses: { '200': { description: 'Scheduler executions' } } } },
+      '/v1/projects/{id}/recoveries': { get: { summary: 'List failure and recovery history', security: [{ OwnerBearer: [] }], responses: { '200': { description: 'Failure/recovery history' } } } },
+      '/v1/maintenance': { get: { summary: 'List Cloudflare scheduled maintenance executions', security: [{ OwnerBearer: [] }], responses: { '200': { description: 'Maintenance logs' } } } },
       '/v1/projects/{id}/badge.svg': { get: { summary: 'Get SVG health badge', responses: { '200': { description: 'SVG image' } } } },
       '/v1/projects/{id}/notifications': {
         get: { summary: 'Get notification preferences and deliveries', security: [{ OwnerBearer: [] }], responses: { '200': { description: 'Preferences and history' } } },
